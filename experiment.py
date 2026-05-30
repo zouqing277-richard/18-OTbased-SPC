@@ -480,8 +480,14 @@ def run_experiment(
 
     # ── save ──────────────────────────────────────────────────
     _save(summary, save_path)
+
+    # ── save CSV tables ──────────────────────────────────────
+    from pathlib import Path as _Path
+    csv_dir = str(_Path(save_path).parent / "tables")
+    _save_csv(summary, csv_dir)
     if verbose:
         print(f"\nResults saved to {save_path}")
+        print(f"CSV tables  saved to {csv_dir}/")
 
     return summary
 
@@ -581,6 +587,9 @@ def _print_tables(summary, method_names):
 
 def _save(summary, path: str):
     """Save summary dict to JSON (convert numpy types for serialisation)."""
+    from pathlib import Path
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+
     def _convert(obj):
         if isinstance(obj, (np.integer,)):   return int(obj)
         if isinstance(obj, (np.floating,)):  return float(obj)
@@ -590,6 +599,70 @@ def _save(summary, path: str):
     with open(path, "w") as f:
         json.dump(summary, f, indent=2, default=_convert)
 
+
+
+def _save_csv(summary: dict, csv_dir: str):
+    """
+    Save Table 1, 2, 3 as separate CSV files into csv_dir/.
+
+    Files produced:
+        table1_add.csv   — ADD ± SE for every method × fault case
+        table2_speed.csv — ms/window per method
+        table3_dominance.csv — geometry dominance index per fault
+    """
+    import csv
+    from pathlib import Path
+
+    Path(csv_dir).mkdir(parents=True, exist_ok=True)
+
+    fault_cases  = summary["fault_cases"]
+    method_names = summary["method_names"]
+    fc_short = {
+        "mean_shift":     "Case I",
+        "variance_shift": "Case II",
+        "dynamic_drift":  "Case III",
+        "latent_shift":   "Case IV",
+        "graph_local":    "Case V",
+        "propagation":    "Case VI",
+    }
+
+    # ── Table 1: ADD ─────────────────────────────────────────
+    with open(Path(csv_dir) / "table1_add.csv", "w", newline="") as f:
+        writer = csv.writer(f)
+        # header row
+        writer.writerow(["Method"] +
+                        [fc_short[fc] + "_ADD" for fc in fault_cases] +
+                        [fc_short[fc] + "_SE"  for fc in fault_cases] +
+                        [fc_short[fc] + "_MDR" for fc in fault_cases])
+        for name in method_names:
+            adds = [summary["table1"][fc].get(name, {}).get("add", float("nan"))
+                    for fc in fault_cases]
+            ses  = [summary["table1"][fc].get(name, {}).get("se",  float("nan"))
+                    for fc in fault_cases]
+            mdrs = [summary["table1"][fc].get(name, {}).get("mdr", float("nan"))
+                    for fc in fault_cases]
+            writer.writerow([name] +
+                            [f"{v:.4f}" for v in adds] +
+                            [f"{v:.4f}" for v in ses]  +
+                            [f"{v:.4f}" for v in mdrs])
+
+    # ── Table 2: Speed ───────────────────────────────────────
+    with open(Path(csv_dir) / "table2_speed.csv", "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Method", "ms_per_window"])
+        for name in method_names:
+            t = summary["table2"].get(name, float("nan"))
+            writer.writerow([name, f"{t:.6f}"])
+
+    # ── Table 3: Dominance ───────────────────────────────────
+    with open(Path(csv_dir) / "table3_dominance.csv", "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["fault_case", "R_dyn", "R_flow"])
+        for fc in fault_cases:
+            entry = summary["table3"].get(fc, {})
+            d = entry.get("dom_dyn",  float("nan"))
+            fl = entry.get("dom_flow", float("nan"))
+            writer.writerow([fc_short[fc], f"{d:.4f}", f"{fl:.4f}"])
 
 def load_results(path: str) -> dict:
     with open(path) as f:
@@ -612,7 +685,7 @@ if __name__ == "__main__":
     parser.add_argument("--arl0",      type=float, default=200.0)
     parser.add_argument("--bootstrap", type=int,   default=500)
     parser.add_argument("--seed",      type=int,   default=42)
-    parser.add_argument("--out",       type=str,   default="results.json")
+    parser.add_argument("--out",       type=str,   default="results/results.json")
     args = parser.parse_args()
 
     run_experiment(
